@@ -22,3 +22,15 @@ build/
 # 系統檔案
 .DS_Store
 Thumbs.db
+
+# 機密與日誌（2026-12-11 資安稽核 P2）
+.env
+.env.*
+!.env.example
+credentials*.json
+token*.json
+*.pem
+*.pfx
+*.key
+*.log
+logs/
