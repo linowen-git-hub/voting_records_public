@@ -144,6 +144,12 @@ python vote_gui.py
 
 ## 更新歷史
 
+### 2026-12-30 — 清理與安全測試（G090）
+併回 `d3fd05a`。
+- 做了什麼：新增 `tdcc_dom.py`（重複登入確認框的處理）與 `tests/test_security.py`；修改 `tdcc_vote_bot.py`、`vote_gui.py`、`.gitignore` 與說明文件。
+- 尚未做什麼：登入流程只有離線測試，下次真實使用要有人在旁。
+- 退回：`git revert --no-edit d3fd05a`
+
 ### 2026-12-11 — .gitignore 補機密與日誌規則
 併回 `106a252`（任務 commit `52747a3`）。
 - 做了什麼：`.gitignore` 加上 `.env`、`.env.*`（保留 `.env.example`）、`credentials*.json`、`token*.json`、`*.pem`、`*.pfx`、`*.key`、`*.log`、`logs/`（資安稽核 P2）。現有追蹤檔都不受影響。
