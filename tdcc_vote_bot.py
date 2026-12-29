@@ -12,6 +12,8 @@ from selenium.webdriver.support.ui import WebDriverWait, Select
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException, WebDriverException
 
+import tdcc_dom  # 重複登入確認框（只在符合規則時才點）
+
 # 嘗試匯入 Pillow
 try:
     from PIL import Image, ImageDraw, ImageFont 
@@ -50,6 +52,21 @@ SCREENSHOT_DIR = "voting_records"
 if not os.path.exists(SCREENSHOT_DIR):
     os.makedirs(SCREENSHOT_DIR)
 
+def ensure_parent_dir(filepath):
+    """存截圖前確認資料夾存在，沒有就建立。Selenium 的 save_screenshot 遇到資料夾不存在
+    只會回 False、不丟例外，所以要在這裡先處理。建不出來回 False。"""
+    folder = os.path.dirname(os.path.abspath(filepath))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        return True
+    except OSError as e:
+        print(f"錯誤: 無法建立截圖資料夾 {folder}: {e}")
+        return False
+
+def screenshot_missing(filepath):
+    """截圖檔沒有真的存下來（save_screenshot 靜默失敗）時回 True。"""
+    return not os.path.isfile(filepath)
+
 def clean_filename(text):
     return "".join([c for c in text if c.isalpha() or c.isdigit() or c in (' ', '_', '-')]).strip()
 
@@ -68,6 +85,9 @@ def check_file_exists(folder, stock_code, company_name):
     return False
 
 class TdccBot:
+    # 送出登入後等待重複登入確認框的時間（秒）
+    RELOGIN_WAIT_AFTER_SUBMIT = 4.0
+
     def __init__(self):
         self.driver = None
         self.wait = None
@@ -239,29 +259,65 @@ class TdccBot:
             # --- Step 2: 輸入身分證 ---
             print("Step 2: 輸入身分證...")
             s2_done = False
+            inp = None
+
+            def id_value():
+                try: return (inp.get_attribute("value") or "").strip().upper()
+                except Exception: return None  # 讀不到：當作不符
+
+            def clear_id():
+                if inp is None: return
+                try: inp.clear()
+                except Exception: pass
+
             try:
                 inp = self.driver.find_element(By.XPATH, "//input[contains(@placeholder,'身分證')]")
                 inp.click(); inp.clear(); inp.send_keys(user_id)
-                s2_done = True; print("-> [網頁元素] 成功。")
+                if id_value() == user_id.strip().upper():
+                    s2_done = True; print("-> [網頁元素] 成功。")
             except: pass
+            typed_by_dom = s2_done
+            if not typed_by_dom:
+                clear_id()  # 不留下部分身分證
 
             if not s2_done:
                 if self.locate_and_click("step2.png", offset_x=150): s2_done = True
 
+            learn_at = None
             if not s2_done and coords and coords.get("2"):
                 print("-> [座標] 點擊...")
                 pyautogui.click(coords["2"])
-                self.auto_learn_image("step2.png", coords["2"][0], coords["2"][1])
+                learn_at = coords["2"]
                 s2_done = True
 
-            if s2_done:
+            # 網頁元素已填好就不可再貼上：剪貼簿與鍵盤輸入會流到目前有焦點的任何視窗
+            if s2_done and not typed_by_dom:
                 self.human_delay(0.3, 0.8)
                 if HAS_PYAUTOGUI:
                     pyautogui.hotkey('ctrl', 'a'); pyautogui.press('backspace')
+                    # 清空之後、貼上之前才學習；欄位還有內容就略過，免得把身分證截下來
+                    if learn_at and (inp is None or id_value() == ""):
+                        self.auto_learn_image("step2.png", learn_at[0], learn_at[1])
                     if HAS_CLIPBOARD:
-                        pyperclip.copy(user_id); pyautogui.hotkey('ctrl', 'v')
+                        try:
+                            pyperclip.copy(user_id); pyautogui.hotkey('ctrl', 'v')
+                            time.sleep(0.3)  # 等貼上完成
+                        finally:
+                            try:
+                                pyperclip.copy("")  # 不把身分證留在剪貼簿
+                            except Exception:
+                                pass
                     else: pyautogui.typewrite(user_id)
                 self.human_delay(0.5, 1.2)
+                # 找得到欄位就讀回確認；找不到欄位的視覺／座標備援無法讀回
+                if inp is not None and id_value() != user_id.strip().upper():
+                    s2_done = False
+
+            if not s2_done:
+                clear_id()
+                print("-> 身分證字號沒有填入成功，已停止自動登入（未選憑證、未按登入）。")
+                print("-> 請在瀏覽器手動完成登入，再按一次「1. 開啟網頁」即可啟用自動執行。")
+                return False
 
             # --- Step 3: 選擇憑證 ---
             print("Step 3: 選擇憑證...")
@@ -287,6 +343,9 @@ class TdccBot:
                 self.auto_learn_image("step3.png", coords["3"][0], coords["3"][1])
                 s3_done = True
 
+            # 原生對話框開著時讀不到網址，先記下送出前所在的登入頁
+            login_page_url = self.driver.current_url
+
             # --- Step 4: 登入按鈕 ---
             print("Step 4: 提交登入...")
             s4_done = False
@@ -306,13 +365,14 @@ class TdccBot:
             
             self.human_delay(2.0, 3.5)
 
-            # 重複登入確認
-            try: 
-                self.driver.find_element(By.XPATH, "//button[contains(text(),'確認')]").click()
-                print("-> [網頁元素] 確認框。")
-            except:
-                if coords and coords.get("4_confirm"):
-                    pyautogui.click(coords["4_confirm"]); pyautogui.press('enter')
+            # 重複登入確認：只點符合規則的對話框，不點座標、不按 Enter
+            try:
+                if not tdcc_dom.dismiss_relogin_dialog(
+                        self.driver, timeout=self.RELOGIN_WAIT_AFTER_SUBMIT,
+                        last_url=login_page_url):
+                    print("-> 未處理任何確認框（若畫面上有，請手動確認）。")
+            except Exception as e:
+                print(f"-> [重複登入] 檢查時發生例外：{type(e).__name__}")
 
             # --- Step 5: 權限提示 ---
             print("Step 5: 權限允許...")
@@ -360,6 +420,7 @@ class TdccBot:
 
     def smart_save_screenshot(self, filepath):
         if not self.driver: return False
+        if not ensure_parent_dir(filepath): return False
         if not HAS_PILLOW:
             self.driver.save_screenshot(filepath); return True
 
@@ -544,7 +605,8 @@ class TdccBot:
     # ── 單頁截圖掃描 ──────────────────────────────────────
 
     def _scan_page_for_screenshots(self, save_dir, stop_event, current_page):
-        """掃描當前頁面上所有缺截圖的股票，逐一補截圖。回傳本頁補了幾張。"""
+        """掃描當前頁面上所有缺截圖的股票，逐一補截圖。回傳本頁補了幾張；
+        截圖存檔失敗回傳 None（和「沒有缺漏」的 0 不同），呼叫端要停止整個流程。"""
         captured = 0
         while not stop_event.is_set():
             self.human_delay(0.8, 1.2)
@@ -584,6 +646,14 @@ class TdccBot:
                 temp_filename = f"temp_{timestamp}.png"
                 temp_filepath = os.path.join(save_dir, temp_filename)
                 self.smart_save_screenshot(temp_filepath)
+                if screenshot_missing(temp_filepath):
+                    # 沒存成功就停下這一頁：否則同一個目標永遠「缺截圖」，會無限重查。
+                    print(f"  錯誤: 截圖沒有存成功（{temp_filepath}）。")
+                    try:
+                        self._back_to_list(current_page)
+                    except Exception:
+                        pass
+                    return None
 
                 final_code = "Unknown"; final_name = "Unknown"
                 try:
@@ -714,6 +784,9 @@ class TdccBot:
 
                     print(f"\n--- 掃描第 {pg} 頁 ---")
                     captured = self._scan_page_for_screenshots(save_dir, stop_event, pg)
+                    if captured is None:
+                        print(f"\n[停止] 截圖存檔失敗，自動化流程停止。請檢查資料夾：{os.path.abspath(save_dir)}")
+                        return
                     total_captured += captured
 
                     if captured == 0:

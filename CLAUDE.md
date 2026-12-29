@@ -23,7 +23,7 @@
 
 ## 乾跑
 
-本專案**沒有 `--dry-run` 參數、沒有 mock、沒有測試**。所有真實流程（`open_browser`、`start_scanning`）都會開 Chrome 連到 `stockservices.tdcc.com.tw`、登入並送出投票，因此：
+本專案**沒有 `--dry-run` 參數**。`tests/` 有離線測試（假 driver、假鍵盤滑鼠與剪貼簿，不開瀏覽器、不連集保），在專案根目錄用 `"$PY" -B -m pytest tests -p no:cacheprovider` 執行（需已裝 pytest 與 selenium）；測試不等於端對端乾跑。所有真實流程（`open_browser`、`start_scanning`）都會開 Chrome 連到 `stockservices.tdcc.com.tw`、登入並送出投票，因此：
 
 - **絕不執行** `python vote_gui.py`、`快速啟動.bat`，也不得手動呼叫 `TdccBot.open_browser` / `start_scanning` / `dynamic_voting_process`。
 - 不登入集保與投票網站，不使用真實身分證字號、券商憑證或帳號，不寫入截圖等個資輸出。
@@ -46,6 +46,6 @@
 
 ### (3) 副作用防護
 
-- 只允許：語法編譯、讀 JSON、文件檢查。不得 `import tdcc_vote_bot` 或 `vote_gui`（前者建資料夾，後者會 import pyautogui／pynput 並可能啟動 GUI 相關元件）。
+- 只允許：語法編譯、讀 JSON、文件檢查、跑 `tests/`。除 `tests/`（已用假套件隔離）外，不得 `import tdcc_vote_bot` 或 `vote_gui`（前者建資料夾，後者會 import pyautogui／pynput 並可能啟動 GUI 相關元件）。
 - 不得執行任何會開瀏覽器連外、登入、送出投票的指令；不 `pip install`。
 - 缺 selenium、pyautogui、pynput 等套件時，一律標「未實測：缺環境」，不安裝。

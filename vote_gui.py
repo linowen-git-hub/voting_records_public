@@ -141,7 +141,9 @@ class VoteApp:
         self.root.geometry("800x850") 
         
         self.save_dir = tk.StringVar()
-        default_base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "截圖儲存區")
+        # 截圖存在程式所在資料夾；PyInstaller 打包後改用 exe 所在資料夾
+        app_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+        default_base = os.path.join(app_dir, "截圖儲存區")
         self.save_dir.set(os.path.normpath(default_base))
         
         self.user_id_var = tk.StringVar(value="")
